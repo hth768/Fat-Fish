@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>QQ 控制台 · 肥鱼娘</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+    <style>
+      body {
+        overflow: auto;
+      }
+      .qq-layout {
+        max-width: 1100px;
+        margin: 0 auto;
+        padding: 24px;
+      }
+      .qq-layout nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 16px 0;
+      }
+      .qq-layout input,
+      .qq-layout select,
+      .qq-layout textarea {
+        max-width: 100%;
+        color: var(--text);
+        background: var(--panel2);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 6px;
+      }
+      .qq-layout .sheetbody {
+        padding: 12px;
+      }
+      .qq-layout .rowbar {
+        display: flex;
+        gap: 8px;
+      }
+      .qq-layout .sheettitle {
+        font-weight: bold;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="qq-layout">
+      <h1>QQ 控制台</h1>
+      <p id="qq-status" role="status"></p>
+      <nav aria-label="QQ 设置"></nav>
+      <section id="qq-panel" class="panel"></section>
+    </main>
+    <script type="module" src="/static/qq.js"></script>
+  </body>
+</html>

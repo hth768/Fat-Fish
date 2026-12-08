@@ -1,0 +1,74 @@
+{
+  "openai": {
+    "label": "OpenAI",
+    "api_style": "openai",
+    "base_url": "https://api.openai.com/v1",
+    "models": [
+      "gpt-4o",
+      "gpt-4o-mini",
+      "gpt-4-turbo",
+      "o1",
+      "o3-mini",
+      "gpt-5"
+    ]
+  },
+  "anthropic": {
+    "label": "Anthropic (Claude)",
+    "api_style": "anthropic",
+    "base_url": "https://api.anthropic.com",
+    "models": [
+      "claude-3-5-sonnet-latest",
+      "claude-3-opus-latest",
+      "claude-3-haiku-latest",
+      "claude-sonnet-4",
+      "claude-opus-4"
+    ]
+  },
+  "deepseek": {
+    "label": "DeepSeek",
+    "api_style": "openai",
+    "base_url": "https://api.deepseek.com",
+    "models": [
+      "deepseek-chat",
+      "deepseek-reasoner"
+    ]
+  },
+  "moonshot": {
+    "label": "Moonshot (Kimi)",
+    "api_style": "openai",
+    "base_url": "https://api.moonshot.cn/v1",
+    "models": [
+      "moonshot-v1-8k",
+      "moonshot-v1-32k",
+      "mooncake-v1"
+    ]
+  },
+  "qwen": {
+    "label": "通义千问 (Qwen)",
+    "api_style": "openai",
+    "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "models": [
+      "qwen-max",
+      "qwen-plus",
+      "qwen-turbo",
+      "qwen2.5-vl-max",
+      "qwen2.5-72b-instruct"
+    ]
+  },
+  "glm": {
+    "label": "智谱 GLM",
+    "api_style": "openai",
+    "base_url": "https://open.bigmodel.cn/api/paas/v4",
+    "models": [
+      "glm-4-plus",
+      "glm-4-air",
+      "glm-4-flash"
+    ]
+  },
+  "custom": {
+    "label": "自定义（兼容端点）",
+    "api_style": "openai",
+    "base_url": "",
+    "models": []
+  }
+}

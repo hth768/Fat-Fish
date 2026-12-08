@@ -3,8 +3,64 @@
   "name": "qq_platform",
   "title": "QQ 平台插件",
   "kind": "platform",
-  "version": "1.0.0",
-  "description": "把 QQ 接入核心（NapCat / OneBot v11 反向 WebSocket）。启用前需 NapCat 已配置反向 WS 指向 ws://127.0.0.1:8080/onebot/v11/ws。",
+  "version": "0.6.62",
+  "description": "qq-final 的 OneBot v11 平台。支持 NapCat 正反向连接、主动查收、群管理、QQ 空间、图片、文件和语音。",
   "switch": "ENABLE_QQ_PLUGIN",
-  "plugin": "qq"
+  "plugin": "qq",
+  "config_schema": [
+    {
+      "key": "mode",
+      "type": "select",
+      "label": "OneBot 连接模式",
+      "default": "reverse",
+      "options": [
+        "reverse",
+        "forward"
+      ]
+    },
+    {
+      "key": "wsUrl",
+      "type": "str",
+      "label": "正向 WebSocket 地址",
+      "default": "ws://127.0.0.1:3001"
+    },
+    {
+      "key": "wsHost",
+      "type": "str",
+      "label": "反向监听地址",
+      "default": "127.0.0.1"
+    },
+    {
+      "key": "wsPort",
+      "type": "int",
+      "label": "反向监听端口",
+      "default": 8080,
+      "min": 1,
+      "max": 65535
+    },
+    {
+      "key": "wsPath",
+      "type": "str",
+      "label": "反向 WebSocket 路径",
+      "default": "/onebot/v11/ws"
+    },
+    {
+      "key": "token",
+      "type": "secret",
+      "label": "OneBot Token",
+      "default": ""
+    },
+    {
+      "key": "groups",
+      "type": "str",
+      "label": "监听群号（逗号分隔）",
+      "default": ""
+    },
+    {
+      "key": "privates",
+      "type": "str",
+      "label": "监听私聊 QQ（逗号分隔）",
+      "default": ""
+    }
+  ]
 }

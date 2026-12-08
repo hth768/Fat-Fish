@@ -9,7 +9,7 @@
     },
     "voice": {
       "title": "本地语音",
-      "description": "VoxCPM2 本地 TTS：免费无限语音。依赖 libs/voice_pack 大件（9.7GB）+ NVIDIA 显卡；无 N 卡自动降级 GLM 云端",
+      "description": "支持本机 Sherpa ONNX、已启动的 VoxCPM HTTP 服务与配置了密钥的 GLM 语音。",
       "packages": ["vox_tts"]
     },
     "qq": {
@@ -24,7 +24,7 @@
     },
     "mc": {
       "title": "Minecraft",
-      "description": "MC 两大脑：模组世界（需 Minecraft + feiyuapi mod，mod 源码在引擎 mc_mod/）与原版世界（需 mineflayer node_modules）",
+      "description": "模组接口需要在 Minecraft 服务端加载 FeiyuAPI；原版世界通过本项目的 Mineflayer 依赖连接。",
       "packages": ["brain_mc_mod", "brain_mc_bot"]
     },
     "desktop": {

@@ -1,0 +1,36 @@
+{
+  "name": "fat-fish",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.12.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p webui/tsconfig.json && esbuild webui/qq.ts --bundle --format=esm --outfile=_build/webui/qq.js",
+    "start": "node --import tsx src/app.ts",
+    "test": "node --import tsx --test tests/*.test.ts plugins/qq_platform/tests/*.test.ts",
+    "prestart": "npm run build"
+  },
+  "dependencies": {
+    "cortico": "0.2.12",
+    "sharp": "^0.35.6",
+    "silk-wasm": "3.7.1",
+    "tsx": "^4.21.0",
+    "typescript": "~5.9.3",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.18.2",
+    "esbuild": "^0.28.2"
+  },
+  "optionalDependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "koffi": "^3.4.1",
+    "mineflayer": "^4.39.0",
+    "mineflayer-pathfinder": "^2.4.5",
+    "pngjs": "^7.0.0",
+    "sherpa-onnx-node": "^2.0.3"
+  }
+}

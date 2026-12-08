@@ -5,7 +5,7 @@
   "kind": "world",
   "world_domain": "game",
   "version": "0.1.0",
-  "description": "world 类型示例：用 Python mineflayer 身体接入原版 Minecraft，把游戏世界接进肥鱼。复用 cortico-world-mc-agent 的身体层语义（连服/读世界/动作/保命反射），经官方通道 core.app_bridge 向界面推事件。补齐「World 抽象」短板——feiyu 之前所有接入面都归一种 platform，现在游戏世界也能作为一等公民接入。",
+  "description": "进程内 Mineflayer 世界。启用后使用 @mc connect 连接服务器，支持状态观察、游戏内聊天、移动、挖掘与保命反射。",
   "switch": "",
   "plugin": "mc_world",
   "config_schema": [
@@ -44,7 +44,7 @@
       "label": "登录方式",
       "type": "str",
       "default": "offline",
-      "desc": "offline 直接进；mojang 需填 password（本示例仅支持 offline）"
+      "desc": "本包支持离线模式的 Minecraft Java 服务器。"
     },
     {
       "key": "observe_interval_ms",
@@ -60,7 +60,7 @@
       "label": "保命反射",
       "type": "bool",
       "default": true,
-      "desc": "低血/饿/溺水/卡墙/岩浆自动处理"
+      "desc": "饥饿时寻找可用食物，缺氧时上浮。"
     },
     {
       "key": "auto_chat_relay",
