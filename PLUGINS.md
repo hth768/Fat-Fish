@@ -71,6 +71,6 @@ export const createPlugin: Factory = ctx => ({
 | `bilibili_platform`、`bilibili_dm`、`bilibili_learn` | 配置 B 站房间和账号。私信轮询使用 UID 白名单。FFmpeg 推流需要可用画面源，直播姬音频使用 Windows 虚拟声卡。浏览器字幕源默认监听 `127.0.0.1:8768`。 |
 | `brain_mc_bot`、`mc_world` | Mineflayer、mineflayer-pathfinder 和可连接的 Minecraft 服务器。 |
 | `brain_mc_mod` | 游戏需加载 FeiyuAPI，`MINECRAFT_HTTP_PORT` 对应本机监听端口。自主决策可观察、导航、采集、合成、进食、读写容器和交易；`/看mc` 可独立观察。 |
-| `brain_pc`、`brain_pvz` | Windows 活动窗口、koffi、pngjs 和视觉模型。主人命令为 `/电脑做 <任务>`、`/电脑停`、`/pvz`、`/pvz停`。每次键鼠输入前会检查前台窗口和左上角急停。 |
+| `brain_pc`、`brain_pvz` | Windows 活动窗口、koffi、pngjs 和视觉模型。主人可用 `/电脑做 <任务>`、`/电脑停`、`/pvz`、`/pvz停`。桌面插件可列出和切换窗口，打开记事本、计算器、画图或 `allowed_apps` 中配置的图形应用。每次输入前会检查前台窗口和左上角急停。 |
 | `vox_tts` | 使用 VoxCPM2 的 `/health`、`/tts` 服务接口，或在插件面板选择 ONNX 并指定 VITS 模型、tokens 和所需词典。GLM 云端合成使用配置的 API Key。 |
 | `sidecar_memory`、`sidecar_monitor`、`sidecar_telemetry` | 独立 Node 子进程，仅监听本机。默认端口依次为 8766、8770、8771。 |

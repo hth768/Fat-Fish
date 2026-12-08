@@ -18,7 +18,7 @@ test('本机命令、记忆隔离、提醒恢复以及 MC 控制契约', async (
   const ctx = {
     plugins: new Plugins(
       () => {},
-      async () => ''
+      async () => '',
     ),
     builder: new Builder(() => {}),
   };
@@ -74,4 +74,59 @@ test('本机命令、记忆隔离、提醒恢复以及 MC 控制契约', async (
   assert.equal(controls.length, 2);
   assert.match((await run('/记地标 花园'))!, /花园/);
   assert.match((await run('/地标'))!, /1 2 3/);
+
+  writeJson(join(botDir('other'), 'mc_mod_goal.json'), { goal: '收集铁矿', next: '制作铁镐' });
+  assert.match((await run('/当前目标', 'app_owner', 'other'))!, /收集铁矿[\s\S]*制作铁镐/);
+  assert.doesNotMatch((await run('/mc目标'))!, /收集铁矿/);
+  assert.match((await run('/发空间 今天下雪'))!, /启用 QQ/);
+  const qqCalls: Fields[] = [],
+    voiceCalls: string[] = [];
+  const worlds = {
+    tools: () =>
+      ['qq_qzone', 'qq_proactive'].map((name) => ({
+        name,
+        description: '',
+        parameters: {},
+        handler: (args: Fields) => {
+          qqCalls.push({ name, args });
+          return name === 'qq_qzone' ? '已发 QQ空间动态。tid=42' : '已请求主动消息';
+        },
+      })),
+  };
+  const desktop = (text: string, uid = 'app_owner') =>
+    command(text, uid, 'feiyu', {
+      ...ctx,
+      worlds,
+      session: 'private-ui',
+      voiceRoom: (action) => {
+        voiceCalls.push(action);
+        return 'room-' + action;
+      },
+    });
+  assert.match((await desktop('/发空间'))!, /用法/);
+  assert.match((await desktop('/发空间 明天天晴', 'guest'))!, /主人/);
+  assert.match((await desktop('/发空间：明天天晴'))!, /tid=42/);
+  assert.match((await desktop('/mc闲聊 private:123'))!, /主动消息/);
+  assert.match((await desktop('/主动闲聊 错误'))!, /用法/);
+  assert.deepEqual(qqCalls, [
+    { name: 'qq_qzone', args: { action: 'post', content: '明天天晴' } },
+    { name: 'qq_proactive', args: { action: 'trigger', address: 'private:123' } },
+  ]);
+  assert.match((await desktop('/开语音', 'guest'))!, /主人/);
+  for (const [cmd, action] of [
+    ['/开语音', 'start'],
+    ['/语音对讲 状态', 'status'],
+    ['/语音对讲关', 'stop'],
+  ])
+    assert.equal(await desktop(cmd), 'room-' + action);
+  assert.deepEqual(voiceCalls, ['start', 'status', 'stop']);
+  assert.match((await desktop('/语音对讲 朗读 你好'))!, /启用语音合成/);
+  t.mock.method(ctx.plugins, 'activeNames', () => ['vox_tts']);
+  let spoken: unknown;
+  t.mock.method(ctx.plugins, 'invoke', async (name: string, action: string, args: Fields) => {
+    spoken = { name, action, args };
+    return { path: 'test.wav' };
+  });
+  assert.match((await desktop('/语音对讲 朗读 你好'))!, /播放/);
+  assert.deepEqual(spoken, { name: 'vox_tts', action: 'tts', args: { text: '你好', session: 'private-ui' } });
 });

@@ -39,13 +39,13 @@ export function makeServer() {
   const scope = new WeakMap<Fields, string>();
   let seq = 0;
   const publish = (ev: Fields, session?: string) => {
-    const event = { ...ev, ts: Date.now() / 1000, id: ++seq };
+    const event = { ...ev, ...(session ? { session } : {}), ts: Date.now() / 1000, id: ++seq };
     if (session) scope.set(event, session);
     if (ev.type === 'debug') {
       if (!settings().app?.debug) return;
       debug.push(event);
       if (debug.length > 600) debug.shift();
-    } else {
+    } else if (ev.type !== 'voice_room') {
       recent.push(event);
       if (recent.length > 200) recent.shift();
     }
@@ -84,6 +84,7 @@ export function makeServer() {
         const files: Record<string, [string, string]> = {
           '/': [join(root, 'webui/index.html'), 'text/html'],
           '/index.html': [join(root, 'webui/index.html'), 'text/html'],
+          '/static/voice-capture.js': [join(root, '_build/webui/voice-capture.js'), 'text/javascript'],
           '/static/app.js': [join(root, '_build/webui/app.js'), 'text/javascript'],
           '/static/styles.css': [join(root, 'webui/styles.css'), 'text/css'],
           '/static/icon.png': [iconFile('icon.png'), 'image/png'],
@@ -152,16 +153,14 @@ export function makeServer() {
           stream();
           heartbeat();
           res.once('close', () => callbacks.forEach((f) => f()));
-          await runtime
-            .plugins(bot)
-            .call('qq_platform', 'stream', {
-              panel: 'events',
-              socket: {
-                send: (s: string) => res.write('data: ' + s + '\n\n'),
-                close: () => res.end(),
-                onClose: (f: () => void) => callbacks.push(f),
-              },
-            });
+          await runtime.plugins(bot).call('qq_platform', 'stream', {
+            panel: 'events',
+            socket: {
+              send: (s: string) => res.write('data: ' + s + '\n\n'),
+              close: () => res.end(),
+              onClose: (f: () => void) => callbacks.push(f),
+            },
+          });
           return;
         }
         if (

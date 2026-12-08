@@ -311,6 +311,19 @@ test('Vox service and FeiyuAPI use the legacy endpoints', async () => {
   }
 });
 
+test('desktop launch resolves a single configured GUI executable without arguments', async () => {
+  const { appPath } = await import('../src/plugins/desktop.ts');
+  const example = join(tmp, 'example-editor.exe');
+  writeFileSync(example, 'fixture');
+  assert.equal(appPath('Calc', [], tmp), join(tmp, 'System32', 'calc.exe'));
+  assert.equal(appPath('Editor', [{ name: 'Editor', path: example }], tmp), example);
+  assert.throws(() => appPath('Editor --run', [{ name: 'Editor', path: example }], tmp), /允许列表/);
+  assert.throws(
+    () => appPath('Shell', [{ name: 'Shell', path: join(tmp, 'powershell.exe') }], tmp),
+    /图形应用/,
+  );
+  assert.throws(() => appPath('Editor', [{ name: 'Editor', path: 'relative.exe' }], tmp), /允许列表/);
+});
 test(
   'desktop and PvZ enable their Windows input driver without capturing or moving the mouse',
   { skip: process.platform !== 'win32' },

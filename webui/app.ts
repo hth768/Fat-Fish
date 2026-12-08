@@ -115,7 +115,10 @@ function connectSSE() {
     if (!m.data || m.data.startsWith(":")) return;
     try { handleEvent(JSON.parse(m.data)); } catch (e) { }
   };
-  es.onerror = () => { es.close(); setTimeout(connectSSE, 3000); };
+  es.onerror = () => {
+    if (voiceRoom.active) voiceRoom.stop("连接中断，对讲已关闭");
+    es.close(); setTimeout(connectSSE, 3000);
+  };
 }
 
 /* 事件去重：SSE 回放/重连/初始拉取可能重叠，按 id（或指纹）只渲染一次 */
@@ -131,6 +134,7 @@ function addEventOnce(ev) {
 function handleEvent(ev) {
   if (!addEventOnce(ev)) return;
   appendEventLog(ev);
+  if (ev.session === SESSION && (!ev.bot_id || ev.bot_id === state.botId)) voiceRoom.event(ev);
   if (ev.type === "message") {
     if (ev.role === "assistant" && ev.text) addChatMsg("assistant", ev.text);
     else if (ev.role === "user" && ev.text) addChatMsg("user", ev.text, true);
@@ -176,7 +180,7 @@ function addChatAudio(path) {
   const au = document.createElement("audio");
   au.controls = true;
   au.src = "/api/file?path=" + encodeURIComponent(path);
-  au.play().catch(() => { });
+  if (!voiceRoom.active) au.play().catch(() => { });
   div.appendChild(au);
   log.appendChild(div);
   log.scrollTop = log.scrollHeight;
@@ -404,7 +408,7 @@ async function sendChat(opts?: {barge_in?:boolean; bargeIn?:boolean}) {
   if (userHtml) addChatMsgHtml("user", userHtml);
   // 组装并清空待发附件
   const payload = {
-    text, session: SESSION,
+    text, session: SESSION, bot_id: state.botId,
     images: pendingImages.map(it => it.dataUrl),
     video: pendingVideo ? pendingVideo.dataUrl : null,
     audio: pendingAudio ? pendingAudio.dataUrl : null,
@@ -435,7 +439,7 @@ $("#btnClearChat").addEventListener("click", () => { $("#chatLog").innerHTML = "
 let pendingImages = [];   // [{dataUrl, mime, name}]
 let pendingVideo = null; // {dataUrl, mime, name} | null
 let pendingAudio = null; // {dataUrl, mime} | null
-let mediaRecorder = null, recChunks = [];
+let mediaRecorder: MediaRecorder | null = null;
 
 function fileToDataURL(file) {
   return new Promise((res, rej) => {
@@ -476,24 +480,194 @@ $("#fileVideo").addEventListener("change", async (e) => {
   if (f) pendingVideo = { dataUrl: await fileToDataURL(f), mime: f.type, name: f.name };
   (e.currentTarget as HTMLInputElement).value = ""; renderPending();
 });
-$("#btnVoice").addEventListener("click", async () => {
-  if (mediaRecorder && mediaRecorder.state !== "inactive") { mediaRecorder.stop(); return; }
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    mediaRecorder = new MediaRecorder(stream);
-    recChunks = [];
-    mediaRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size) recChunks.push(ev.data); };
-    mediaRecorder.onstop = async () => {
-      const blob = new Blob(recChunks, { type: mediaRecorder.mimeType || "audio/webm" });
-      pendingAudio = { dataUrl: await fileToDataURL(blob), mime: blob.type || "audio/webm" };
-      renderPending();
-      stream.getTracks().forEach(t => t.stop());
-      const b = $("#btnVoice"); b.classList.remove("rec"); b.textContent = "🎤";
+// Browser-owned microphone. Only the open, foreground chat may create a capture session.
+const roomButton = document.createElement("button");
+roomButton.id = "voiceRoomButton"; roomButton.type = "button"; roomButton.className = "btn ghost";
+roomButton.textContent = "开启对讲"; roomButton.setAttribute("aria-pressed", "false");
+const roomLabel = document.createElement("span");
+roomLabel.id = "voiceRoomStatus"; roomLabel.className = "hint"; roomLabel.setAttribute("role", "status");
+$("#btnVoice").after(roomButton, roomLabel);
+
+function speechWav(samples: Int16Array, rate: number) {
+  const header = new ArrayBuffer(44), view = new DataView(header);
+  const tag = (offset: number, text: string) => {
+    for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
+  };
+  tag(0, "RIFF"); view.setUint32(4, 36 + samples.byteLength, true); tag(8, "WAVE"); tag(12, "fmt ");
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true); view.setUint16(34, 16, true); tag(36, "data");
+  view.setUint32(40, samples.byteLength, true);
+  return new Blob([header, new Uint8Array(samples.buffer as ArrayBuffer)], {type: "audio/wav"});
+}
+
+class BrowserVoiceRoom {
+  active = false;
+  private generation = 0;
+  private stream?: MediaStream;
+  private ctx?: AudioContext;
+  private capture?: AudioWorkletNode;
+  private bot = "";
+  private waiting = false;
+  private muted = false;
+  private utterance?: SpeechSynthesisUtterance;
+  private echoTimer = 0;
+  private request?: AbortController;
+
+  private label(text: string) {
+    roomLabel.textContent = text;
+    roomButton.textContent = this.active ? "关闭对讲" : "开启对讲";
+    roomButton.setAttribute("aria-pressed", String(this.active));
+    $("#btnVoice").disabled = this.active;
+  }
+  private foreground() {
+    return !document.hidden && document.hasFocus() && !$("#page-chat").classList.contains("hidden");
+  }
+  private current(token: number) {
+    return this.active && token === this.generation && this.bot === state.botId;
+  }
+  private update() {
+    if (!this.active || !this.capture) return;
+    const player = Array.from(document.querySelectorAll("audio,video")).some((el: HTMLMediaElement) => !el.paused && !el.ended && !el.muted);
+    const speaking = Boolean(this.utterance) || Boolean(this.echoTimer) || player;
+    const mute = this.waiting || speaking;
+    if (mute !== this.muted) {
+      this.muted = mute;
+      this.stream?.getAudioTracks().forEach(track => {track.enabled = !mute;});
+      this.capture.port.postMessage({mute});
+    }
+    this.label(speaking ? "播放中 · 收音暂停" : this.waiting ? "等待回复 · 收音暂停" : "对讲中 · 正在聆听");
+  }
+  async start() {
+    if (this.active) return;
+    if (!this.foreground()) {toast("请在前台聊天页开启语音对讲", true); return;}
+    if (manualRecording || mediaRecorder?.state === "recording") {toast("请先结束点击录音", true); return;}
+    this.active = true; this.bot = state.botId; const token = ++this.generation;
+    this.label("正在申请麦克风权限…");
+    try {
+      if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) throw Error("此浏览器需要在本机或 HTTPS 页面使用麦克风和 AudioWorklet");
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true} });
+      if (!this.current(token) || !this.foreground()) {stream.getTracks().forEach(t => t.stop()); if (this.current(token)) this.stop(); return;}
+      this.stream = stream;
+      stream.getAudioTracks().forEach(track => track.addEventListener("ended", () => {if (this.current(token)) this.stop("麦克风已断开");}, {once:true}));
+      const ctx = this.ctx = new AudioContext({sampleRate:16000});
+      this.label("正在启动收音…");
+      await ctx.audioWorklet.addModule("/static/voice-capture.js");
+      if (!this.current(token)) return;
+      const capture = this.capture = new AudioWorkletNode(ctx, "voice-capture", {numberOfInputs:1, numberOfOutputs:1, channelCount:1});
+      capture.onprocessorerror = () => {if (this.current(token)) this.stop("语音分段出错，对讲已关闭");};
+      capture.port.onmessage = ({data}) => {
+        if (!this.current(token) || this.muted) return;
+        if (data.type === "speech") this.label("正在收音…");
+        if (data.type === "quiet") this.update();
+        if (data.type === "segment") void this.submit(data.pcm, data.rate, token);
+      };
+      ctx.createMediaStreamSource(stream).connect(capture).connect(ctx.destination);
+      await ctx.resume();
+      if (this.current(token)) this.update();
+    } catch(error) {
+      if (this.current(token)) this.stop("无法启动对讲：" + (error?.message || error));
+    }
+  }
+  stop(message = "对讲已关闭") {
+    this.active = false; ++this.generation;
+    this.request?.abort(); this.request = undefined;
+    this.stream?.getTracks().forEach(t => t.stop()); this.stream = undefined;
+    if (this.capture) {this.capture.port.onmessage = null; this.capture.port.close(); this.capture.disconnect(); this.capture = undefined;}
+    if (this.ctx && this.ctx.state !== "closed") void this.ctx.close().catch(() => {});
+    this.ctx = undefined;
+    if (this.utterance) {this.utterance = undefined; window.speechSynthesis?.cancel();}
+    clearTimeout(this.echoTimer); this.echoTimer = 0;
+    this.waiting = this.muted = false; this.label(message);
+  }
+  private async submit(samples: Int16Array, rate: number, token: number) {
+    this.waiting = true; this.update();
+    try {
+      const audio = await fileToDataURL(speechWav(samples, rate));
+      if (!this.current(token)) return;
+      this.request = new AbortController();
+      const result = await api("/api/chat", {method:"POST",signal:this.request.signal,
+        body:JSON.stringify({bot_id:this.bot,session:SESSION,text:"",audio})});
+      if (!this.current(token)) return;
+      if (!result.ok) throw Error(result.error || "发送失败");
+      addChatMsg("user", "🎤 对讲语音", true);
+    } catch(error) {
+      if (this.current(token)) this.stop("语音发送失败：" + (error?.message || error));
+    }
+  }
+  private speak(text: string) {
+    if (!("speechSynthesis" in window) || !text.trim()) return;
+    const token = this.generation;
+    if (this.utterance) {this.utterance = undefined; speechSynthesis.cancel();}
+    clearTimeout(this.echoTimer); this.echoTimer = 0;
+    const speech = this.utterance = new SpeechSynthesisUtterance(text);
+    speech.lang = "zh-CN";
+    const done = () => {
+      if (!this.current(token) || this.utterance !== speech) return;
+      this.utterance = undefined;
+      this.echoTimer = window.setTimeout(() => {this.echoTimer = 0; this.update();}, 300);
+      this.update();
     };
-    mediaRecorder.start();
+    speech.onend = done; speech.onerror = done;
+    this.update(); speechSynthesis.speak(speech);
+  }
+  playbackChanged() {this.update();}
+  event(ev: {type:string;action?:string;state?:string;role?:string;text?:string}) {
+    if (ev.type === "voice_room") {
+      if (ev.action === "start") void this.start();
+      if (ev.action === "stop") this.stop();
+      if (ev.action === "status") addChatMsg("assistant", this.active ? roomLabel.textContent : "对讲已关闭");
+      return;
+    }
+    if (!this.active) return;
+    if (ev.type === "message" && ev.role === "assistant" && ev.text) this.speak(ev.text);
+    if (ev.type === "status") {this.waiting = ev.state === "thinking"; this.update();}
+    if (ev.type === "error") this.stop("对讲出错：" + (ev.text || "请求失败"));
+  }
+}
+const voiceRoom = new BrowserVoiceRoom();
+let manualRecording = false, manualEpoch = 0;
+roomButton.onclick = () => {if (voiceRoom.active) voiceRoom.stop(); else void voiceRoom.start();};
+for (const event of ["play","pause","ended"]) document.addEventListener(event, () => voiceRoom.playbackChanged(), true);
+const leaveVoicePage = () => {
+  if (voiceRoom.active) voiceRoom.stop();
+  manualRecording = false; ++manualEpoch;
+  if (mediaRecorder?.state === "recording") {
+    mediaRecorder.onstop = null; mediaRecorder.stop(); mediaRecorder.stream.getTracks().forEach(t => t.stop());
+    $("#btnVoice").classList.remove("rec"); $("#btnVoice").textContent = "🎤";
+  }
+};
+window.addEventListener("pagehide", leaveVoicePage);
+document.addEventListener("visibilitychange", () => {if (document.hidden) leaveVoicePage();});
+$$(".nav-item").forEach(el => el.addEventListener("click", () => {if (el.dataset.page !== "chat") leaveVoicePage();}));
+document.addEventListener("change", event => {if ((event.target as HTMLElement).matches(".botSwitcher")) leaveVoicePage();});
+$("#btnVoice").addEventListener("click", async () => {
+  if (mediaRecorder?.state === "recording") {mediaRecorder.stop(); return;}
+  if (voiceRoom.active || manualRecording) return;
+  const token = ++manualEpoch;
+  manualRecording = true;
+  let stream: MediaStream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio:true});
+    if (token !== manualEpoch) {stream.getTracks().forEach(t => t.stop()); return;}
+    const recorder = mediaRecorder = new MediaRecorder(stream), chunks: Blob[] = [];
+    recorder.ondataavailable = (ev) => {if (ev.data?.size) chunks.push(ev.data);};
+    recorder.onstop = async () => {
+      stream.getTracks().forEach(t => t.stop());
+      if (token !== manualEpoch) return;
+      const b = $("#btnVoice"); b.classList.remove("rec"); b.textContent = "🎤";
+      try {
+        const blob = new Blob(chunks, {type:recorder.mimeType || "audio/webm"});
+        const dataUrl = await fileToDataURL(blob);
+        if (token === manualEpoch) {pendingAudio = {dataUrl,mime:blob.type}; renderPending();}
+      } catch(err) {toast("录音读取失败：" + err, true);}
+      finally {if (token === manualEpoch) manualRecording = false;}
+    };
+    recorder.start();
     const b = $("#btnVoice"); b.classList.add("rec"); b.textContent = "⏹";
   } catch (err) {
-    toast("无法访问麦克风：" + (err && err.message ? err.message : err));
+    stream?.getTracks().forEach(t => t.stop());
+    if (token === manualEpoch) {manualRecording = false; toast("无法访问麦克风：" + (err?.message || err), true);}
   }
 });
 

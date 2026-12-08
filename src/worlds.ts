@@ -15,6 +15,7 @@ import {
   type Fields,
   type Publish,
 } from './storage.ts';
+import type { Logger } from 'cortico/core/types.ts';
 import { modelCapabilities } from './providers.ts';
 import { discover, useSdk } from './world-packages.ts';
 
@@ -68,6 +69,7 @@ export class Worlds {
   readonly missing: { id: string; reason: string }[] = [];
   private ledger: Fields[] = [];
   private pending: Fields[] = [];
+  private deferred = new WeakMap<Fields, () => Promise<Fields | undefined>>();
   private sdk?: ReturnType<typeof useSdk>;
   private closed = false;
   private operations: Promise<unknown> = Promise.resolve();
@@ -208,6 +210,19 @@ export class Worlds {
     this.operations = task.catch(() => {});
     return task;
   }
+  logger(area: string): Logger {
+    const emit: Logger['emit'] = (level, text) =>
+      this.publish({ type: 'debug', level, text, where: area, bot_id: this.bot });
+    return {
+      emit,
+      child: (name) => this.logger(area + '.' + name),
+      trace: (text) => emit('trace', text),
+      debug: (text) => emit('debug', text),
+      info: (text) => emit('info', text),
+      warn: (text) => emit('warn', text),
+      error: (text) => emit('error', text),
+    };
+  }
   private host(source: string, isActive: () => boolean) {
     const latest = () => Number(this.ledger.at(-1)?.cursor || 0);
     const range = (q: Fields = {}) => {
@@ -225,7 +240,7 @@ export class Worlds {
       const i = this.ledger.findIndex((e) => e.cursor === cursor);
       return i < 0 ? [] : this.ledger.slice(Math.max(0, i - before), i + after + 1);
     };
-    const pushEvent = async (event: Fields, opts: Fields = {}) => {
+    const recordEvent = (event: Fields, deliver: boolean) => {
       if (this.closed || !isActive()) throw new Error('World 已停止');
       const saved: Fields = {
         type: event.type,
@@ -237,44 +252,55 @@ export class Worlds {
         blobs: this.saveBlobs(event.blobs || []),
         ts: event.ts || new Date().toISOString(),
         source,
-        contextDelivery: opts.deliver === false ? 'archive' : 'deliver',
+        contextDelivery: deliver ? 'deliver' : 'archive-only',
         cursor: latest() + 1,
         run: this.run,
       };
       appendJson(join(botDir(this.bot), 'cortico_events.jsonl'), saved);
       this.ledger.push(saved);
+      return saved;
+    };
+    const pushEvent = async (event: Fields, opts: Fields = {}) => {
+      const saved = recordEvent(event, opts.deliver !== false);
       if (opts.deliver !== false) {
         this.pending.push(saved);
         this.wake(opts.trigger || (saved.origin === 'internal' ? 'flush' : 'debounce'));
       }
       return saved;
     };
-    const log: Fields = Object.fromEntries(
-      ['trace', 'info', 'warn', 'error', 'debug'].map((level) => [
-        level,
-        (text: string) => this.publish({ type: 'debug', level, text, where: source }),
-      ]),
-    );
-    log.child = () => log;
-    log.emit = (level: string, text: string) => log[level]?.(text);
+    const log = this.logger(source);
     return {
       pushEvent,
       pushDeferred: (spec: Fields, opts?: Fields) => {
-        const { render, ...event } = spec;
-        void Promise.resolve()
-          .then(() => render())
-          .then((rendered) =>
-            rendered == null
-              ? undefined
-              : pushEvent(
-                  { ...event, ...(typeof rendered === 'string' ? { text: rendered } : rendered) },
-                  opts,
-                ),
-          )
-          .catch((e) => this.publish({ type: 'error', text: String(e) }));
+        if (this.closed || !isActive()) return;
+        const { render, ...fields } = spec;
+        const event: Fields = { ...fields, source };
+        this.deferred.set(event, async () => {
+          if (this.closed || !isActive()) return;
+          let timer: NodeJS.Timeout | undefined;
+          try {
+            const result = await Promise.race([
+              Promise.resolve().then(() => render()),
+              new Promise<null>((resolve) => {
+                timer = setTimeout(() => resolve(null), 2000);
+              }),
+            ]);
+            if (result != null && isActive() && !this.closed)
+              return recordEvent(
+                { ...event, ...(typeof result === 'string' ? { text: result } : result) },
+                true,
+              );
+          } catch (e) {
+            this.publish({ type: 'debug', level: 'warn', where: source, text: String(e) });
+          } finally {
+            clearTimeout(timer);
+          }
+        });
+        this.pending.push(event);
+        this.wake(opts?.trigger || (event.origin === 'internal' ? 'flush' : 'debounce'));
       },
       drainPendingEvents: async (test: (e: Fields) => boolean) =>
-        this.take((e) => e.source === source && test(e)),
+        this.take((e) => e.source === source && e.origin === 'external' && !this.deferred.has(e) && test(e)),
       store: {
         latestCursor: latest,
         latest,
@@ -339,6 +365,21 @@ export class Worlds {
       return false;
     });
     return taken;
+  }
+  async nextBatch(max: number) {
+    const items = this.pending.splice(0, max),
+      batch: Fields[] = [];
+    for (const item of items) {
+      const render = this.deferred.get(item);
+      const event = render ? await render() : item;
+      if (event) batch.push(event);
+    }
+    return batch;
+  }
+  queueExternalEvents(events: Fields[]) {
+    if (this.closed || !events.length) return;
+    this.pending.unshift(...events);
+    this.wake('flush');
   }
   queued() {
     return this.pending.length;

@@ -17,6 +17,7 @@ import { configDefaults } from './config.ts';
 import { memoryRoute } from './memory.ts';
 import type { Builder } from './builder.ts';
 import type { Plugins } from './plugins.ts';
+import type { Worlds } from './worlds.ts';
 import { minecraftCommand, registerMcObserver } from './mc-commands.ts';
 import { festivalText } from '../plugins/qq_platform/src/festival.ts';
 import { formatWhen } from '../plugins/qq_platform/src/reminder.ts';
@@ -27,6 +28,9 @@ import { isPluginOwner as isOwner } from './plugins/owner.ts';
 interface Context {
   builder: Builder;
   plugins: Plugins;
+  worlds?: Pick<Worlds, 'tools'>;
+  session?: string;
+  voiceRoom?: (action: 'start' | 'stop' | 'status') => string;
 }
 const phrases = [
   '记住',
@@ -119,10 +123,22 @@ const phrases = [
   '电脑状态',
   'pvz状态',
   '向量',
+  '当前目标',
+  '目标',
+  'mc目标',
+  '主动说话',
+  '主动闲聊',
+  'mc闲聊',
+  '发空间',
+  '语音对讲状态',
+  '语音对讲关',
+  '语音对讲',
+  '开语音',
 ].sort((a, b) => b.length - a.length);
 const modes = ['plan', 'default', 'acceptEdits', 'full', 'bypassPermissions'];
 
-const protectedCommand = /自我编程|issue|^提需求$|^mc|^看mc$|^看我的世界$|^别看mc$|^直播$|^记地/;
+const protectedCommand =
+  /自我编程|issue|^提需求$|^mc|^看mc$|^看我的世界$|^别看mc$|^直播$|^记地|^发空间$|^主动(说话|闲聊)$|^语音对讲|^开语音$/;
 
 function request(bot: string, path: string, body?: Fields, query?: Fields): ApiRequest {
   return { method: body ? 'POST' : 'GET', path, body: body || {}, query: new URLSearchParams(query), bot };
@@ -147,7 +163,7 @@ async function selfCoding(name: string, arg: string, bot: string, builder: Build
   if (name === '自我编程设置') {
     const patch: Fields = {};
     for (const match of arg.matchAll(
-      /(issue自动|自动执行|自动装载|自动启动)\s*[:：=]?\s*(开|关|是|否|on|off)/gi
+      /(issue自动|自动执行|自动装载|自动启动)\s*[:：=]?\s*(开|关|是|否|on|off)/gi,
     )) {
       const field = /装载|启动/.test(match[1]) ? 'BOT_SELF_CODING_AUTO_LOAD' : 'BOT_SELF_CODING_ISSUE_AUTO';
       patch[field] = ['开', '是', 'on'].includes(match[2].toLowerCase());
@@ -169,7 +185,7 @@ async function selfCoding(name: string, arg: string, bot: string, builder: Build
   }
   if (name === 'issue列表' || name === '待确认issue') {
     const data = (await builder.route(
-      request(bot, '/api/self_coding/issues', undefined, name === '待确认issue' ? { state: 'pending' } : {})
+      request(bot, '/api/self_coding/issues', undefined, name === '待确认issue' ? { state: 'pending' } : {}),
     )) as Fields;
     return (
       data.issues.map((i: Fields) => i.id + ' [' + i.state + '] ' + i.title).join('\n') ||
@@ -238,7 +254,7 @@ function reminder(bot: string, uid: string, cmd: string, arg: string) {
     );
   const relative =
     /^(?:in\s*)?(\d+)\s*(分钟|小时|天|秒|minutes?|mins?|hours?|days?|[mhd])(?:以后|之后|后)?\s+(.+)$/is.exec(
-      arg
+      arg,
     );
   const clock = /^(今天|明天|后天)?\s*(\d{1,2})\s*[:：点时]\s*(\d{0,2})分?\s+(.+)$/s.exec(arg);
   const absolute = /^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)\s+(.+)$/s.exec(arg);
@@ -351,7 +367,7 @@ export async function command(
   text: string,
   uid: string,
   bot: string,
-  ctx: Context
+  ctx: Context,
 ): Promise<string | undefined> {
   const input = text.trim();
   if (!uid || ['__proto__', 'prototype', 'constructor'].includes(uid)) return '用户标识无效';
@@ -370,6 +386,75 @@ export async function command(
   const action = (kind: string, op: string, data: Fields = {}) =>
     memoryRoute(request(bot, '/api/memory/action', { kind, payload: { uid, op, ...data } }));
   try {
+    if (['目标', '当前目标', 'mc目标'].includes(name)) {
+      const result = (await ctx.plugins.route(
+        request(bot, '/api/plugins/brain', { name: 'brain_mc_mod', action: 'status' }),
+      )) as Fields;
+      if (!result.ok) throw Error(result.error || '无法读取游戏代理状态');
+      const saved = readJson<Fields>(join(botDir(bot), 'mc_mod_goal.json'), {});
+      const goal = saved.goal || settings().MC_AGENT_LONG_GOAL || '生存并完成游戏进度';
+      return (
+        '当前目标：' +
+        goal +
+        '\n下一步：' +
+        (saved.next || '尚未设定') +
+        '\n' +
+        (result.status.running
+          ? '自主运行中，已进行 ' + Number(result.status.rounds || 0) + ' 轮。'
+          : '自主游戏已停止。使用 /mc自动 可以启动。')
+      );
+    }
+    if (['发空间', '主动说话', '主动闲聊', 'mc闲聊'].includes(name)) {
+      const post = name === '发空间';
+      if (post && !arg) return '用法：/发空间 <动态内容>';
+      if (!post && arg && !/^(group|private):\d+$/.test(arg))
+        return '用法：/主动说话，可附监听会话地址，例如 private:123 或 group:456。';
+      const tool = ctx.worlds?.tools().find((t) => t.name === (post ? 'qq_qzone' : 'qq_proactive'));
+      if (!tool) return '请先为当前 Bot 启用 QQ 平台插件。';
+      const args = post
+        ? { action: 'post', content: arg }
+        : { action: 'trigger', ...(arg ? { address: arg } : {}) };
+      const result = await tool.handler(args, {
+        role: 'main',
+        round: 0,
+        callId: randomUUID(),
+        signal: AbortSignal.timeout(60000),
+        log: console,
+      });
+      return typeof result === 'string' ? result : JSON.stringify(result);
+    }
+    if (name.startsWith('语音对讲') || name === '开语音') {
+      if (uid !== 'app_owner') return '免提语音只能由本机桌面主人操作。';
+      if (arg.startsWith('朗读')) {
+        const spoken = arg.slice(2).trim();
+        if (!spoken) return '用法：/语音对讲 朗读 <文本>';
+        if (!ctx.plugins.activeNames().includes('vox_tts'))
+          return '请先在插件页为当前 Bot 启用语音合成插件。';
+        await ctx.plugins.invoke('vox_tts', 'tts', { text: spoken, session: ctx.session });
+        return '语音已合成，可以在聊天中播放。';
+      }
+      const voiceActions = new Map<string, 'start' | 'stop' | 'status'>([
+        ['', 'start'],
+        ['开', 'start'],
+        ['关', 'stop'],
+        ['状态', 'status'],
+      ]);
+      const mode = voiceActions.get(name.startsWith('语音对讲') ? name.slice(4) || arg : arg);
+      if (!mode) return '用法：/语音对讲 开、/语音对讲 关、/语音对讲 状态 或 /语音对讲 朗读 <文本>';
+      if (ctx.voiceRoom) return ctx.voiceRoom(mode);
+      const asr =
+        settings().ENABLE_VOICE_ASR === false ? '已关闭' : '已启用，首次使用需在设置中下载 SenseVoice 模型';
+      const tts = ctx.plugins.activeNames().includes('vox_tts')
+        ? '已启用，可发送 /语音对讲 朗读 <文本>'
+        : '未运行，可在插件页开启';
+      return (
+        '录音转写：' +
+        asr +
+        '。语音合成：' +
+        tts +
+        '。\n点击聊天输入框旁的麦克风开始录音，再点一次停止，然后发送。'
+      );
+    }
     if (name.includes('自我编程') || name.includes('issue') || name === '提需求')
       return await selfCoding(name, arg, bot, ctx.builder);
     if (
@@ -440,7 +525,7 @@ export async function command(
         const result = await action(
           'notes',
           name === '忘记' ? 'delete' : 'clear',
-          /^\d+$/.test(arg) ? { index: +arg } : { keyword: arg }
+          /^\d+$/.test(arg) ? { index: +arg } : { keyword: arg },
         );
         return '已删除 ' + (result?.removed || 0) + ' 条重要信息';
       }
@@ -496,7 +581,7 @@ export async function command(
         if (name === '直播') {
           if (arg === '开播' || arg === '关播')
             return JSON.stringify(
-              await ctx.plugins.invoke('bilibili_platform', arg === '开播' ? 'start' : 'stop')
+              await ctx.plugins.invoke('bilibili_platform', arg === '开播' ? 'start' : 'stop'),
             );
           items = items.filter((p) => p.name === 'bilibili_platform');
         } else if (name === '电脑状态' || name === 'pvz状态')
@@ -506,7 +591,7 @@ export async function command(
           return (
             items
               .flatMap((p) =>
-                [...(p.manifest_errors || []), ...(p.missing_deps || [])].map((e) => p.name + ' ' + e)
+                [...(p.manifest_errors || []), ...(p.missing_deps || [])].map((e) => p.name + ' ' + e),
               )
               .join('\n') || '清单与依赖校验通过'
           );

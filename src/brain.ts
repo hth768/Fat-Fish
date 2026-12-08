@@ -43,6 +43,7 @@ export class WorldBrain {
             world.tools(),
             signal,
             Number(cfg.CORTICO_MAX_TOOL_ROUNDS || 8),
+            true,
           )) || 'QQ 操作已完成。'
         );
       } finally {
@@ -112,8 +113,7 @@ export class WorldBrain {
   }
   private async turn(idle: boolean, signal: AbortSignal) {
     const cfg = settings();
-    let taken = 0;
-    const batch = this.worlds.take(() => taken++ < Math.max(1, Number(cfg.CORTICO_MAX_BATCH || 20))),
+    const batch = await this.worlds.nextBatch(Math.max(1, Number(cfg.CORTICO_MAX_BATCH || 20))),
       sources = new Set<string>(batch.map((e) => e.source));
     if (this.worlds.queued()) this.requested = true;
     if (!idle && !batch.length) return;
@@ -166,7 +166,17 @@ export class WorldBrain {
       try {
         if (cfg.CORTICO_MEMORY_WRITEBACK !== false && selected.length)
           appendHistory(this.bot, uid, 'user', selected.map((e) => e.text).join('\n'));
-        text = await this.toolTurn(messages, world.tools(), signal, Number(cfg.CORTICO_MAX_TOOL_ROUNDS || 8));
+        const addresses = new Set(selected.map((e) => e.meta?.conv || e.senderKey));
+        const address = addresses.size === 1 ? String([...addresses][0]) : '';
+        const role = source === 'qqbot' && /^(group|private):\d+$/.test(address) ? address : 'main';
+        text = await this.toolTurn(
+          messages,
+          world.tools(),
+          signal,
+          Number(cfg.CORTICO_MAX_TOOL_ROUNDS || 8),
+          false,
+          role,
+        );
         signal.throwIfAborted();
         if (text) {
           tap?.onEvent?.({ type: 'response.output_text.delta', delta: text });
@@ -204,6 +214,8 @@ export class WorldBrain {
     tools: Tool[],
     signal: AbortSignal,
     limit: number,
+    returnReceipt = false,
+    role = 'main',
   ): Promise<string> {
     const specs = tools.map(({ name, description, parameters }) => ({
       type: 'function',
@@ -219,6 +231,7 @@ export class WorldBrain {
       const calls = result.tool_calls || [];
       if (!calls.length) return result.content || '';
       messages.push(result);
+      let receipt = '';
       let end = false,
         barrier = false;
       const attachments: Fields[] = [];
@@ -230,13 +243,16 @@ export class WorldBrain {
           if (end || barrier || !tool)
             throw new Error(end || barrier ? '请在读取上个回执后继续' : '未知工具');
           out = await tool.handler(JSON.parse(call.function.arguments || '{}'), {
-            role: 'main',
+            role,
+            queueExternalEvents: (events: Fields[]) => this.worlds.queueExternalEvents(events),
             round,
             callId: call.id,
             signal,
-            log: console,
+            log: this.worlds.logger('tools'),
           });
           end = !!tool.endsTurn && !(out as Fields)?.failed;
+          if (end && returnReceipt)
+            receipt = typeof out === 'string' ? out : String((out as Fields)?.text || '');
           barrier = !!tool.barrierAfter;
           if ((out as Fields)?.blobs) this.addImages(attachments, (out as Fields).blobs);
         } catch (e) {
@@ -249,7 +265,7 @@ export class WorldBrain {
           content: typeof payload === 'string' ? payload : JSON.stringify(payload) || '',
         });
       }
-      if (end) return '';
+      if (end) return receipt;
       if (attachments.length) messages.push({ role: 'user', content: attachments });
     }
     return String((await model()(messages, { signal })).content || '');

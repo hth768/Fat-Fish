@@ -57,7 +57,7 @@ export const createPlugin: Factory = (ctx) => {
       };
     },
     async invoke(action, args) {
-      if (!world) throw new Error('QQ 插件未运行');
+      if (!world || !assembly) throw new Error('QQ 插件未运行');
       const decl = world.webUi();
       if (action === 'panels') return { panels: decl.panels, lamps: decl.lamps, badges: decl.badges };
       if (action === 'stream') return decl.stream?.(String(args.panel), args.socket);
@@ -94,11 +94,16 @@ export const createPlugin: Factory = (ctx) => {
       if (action === 'send_private_msg' || action === 'send_group_msg') {
         const tool = world.tools().find((t) => t.name === 'qq_send')!;
         const to = action === 'send_group_msg' ? 'group:' + args.group_id : 'private:' + args.user_id;
-        return tool.handler({ to, text: String(args.message || '') }, {
-          role: 'main',
-          callId: 'plugin',
-          round: 0,
-        } as Parameters<typeof tool.handler>[1]);
+        return tool.handler(
+          { to, text: String(args.message || '') },
+          {
+            role: 'main',
+            log: assembly.logger('qqbot'),
+            queueExternalEvents: (events) => assembly.queueExternalEvents(events),
+            callId: 'plugin',
+            round: 0,
+          },
+        );
       }
       throw new Error('未知 QQ 操作 ' + action);
     },

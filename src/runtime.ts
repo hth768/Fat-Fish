@@ -185,7 +185,17 @@ export class Runtime {
           return request ? brain.ownerQQ(request, signal) : '用法：/qq 查看未读消息';
         }
         if (incoming) {
-          const reply = await command(text, uid, bot, { builder: this.builder, plugins: this.plugins(bot) });
+          const reply = await command(text, uid, bot, {
+            builder: this.builder,
+            plugins: this.plugins(bot),
+            worlds: brain.worlds,
+            session: b.session,
+            voiceRoom: (action) => {
+              if (uid !== 'app_owner' || !b.session) return '请从本机桌面会话控制语音对讲。';
+              this.publish({ type: 'voice_room', action, bot_id: bot }, b.session);
+              return '';
+            },
+          });
           if (reply !== undefined) return reply;
           if (await this.plugins(bot).onMessage(text, uid, bot, b.session)) return '';
         }

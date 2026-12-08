@@ -89,6 +89,8 @@ test('desktop entry serves UI, chats over HTTP and runs the qq-final OneBot life
               ],
             };
     }
+    if (b.messages[0]?.content?.startsWith?.('从本轮对话提取可证实的长期记忆'))
+      message = { role: 'assistant', content: '{}' };
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ choices: [{ message }] }));
   });
@@ -190,6 +192,27 @@ test('desktop entry serves UI, chats over HTTP and runs the qq-final OneBot life
   assert.ok(
     prompts.some((b) => b.messages.at(-1).role === 'tool' && b.messages.at(-1).tool_call_id === 'check'),
   );
+  const connection = new AbortController();
+  const voiceEvents = await fetch(url + '/api/events?session=test-voice', {
+    signal: AbortSignal.any([connection.signal, AbortSignal.timeout(5000)]),
+  });
+  try {
+    const stream = voiceEvents.body!.getReader();
+    await api('/api/chat', { text: '/语音对讲状态', session: 'test-voice', user_id: 'app_owner' });
+    let received = '';
+    while (!received.includes('"voice_room"')) {
+      const { value, done } = await stream.read();
+      if (done) throw Error('SSE disconnected');
+      received += new TextDecoder().decode(value, { stream: true });
+    }
+    const frame = received.split('\n').find((line) => line.includes('"voice_room"'))!;
+    const event = JSON.parse(frame.slice('data: '.length));
+    assert.equal(event.session, 'test-voice');
+    assert.equal(event.action, 'status');
+    assert.ok(!(await api('/api/recent')).events.some((e: Row) => e.type === 'voice_room'));
+  } finally {
+    connection.abort();
+  }
   assert.equal((await api('/api/core/stop', {})).ok, true);
   await until(() => napcat.clients.size === 0);
 });
@@ -235,5 +258,53 @@ test('World TS entry runs in process, persists credentials and retains cursor on
     }
   }
   assert.equal(readJson<Row>(join(botDir('fixture'), 'cortico_secrets.json'), {}).FISH_FIXTURE, 'saved');
+});
+test('a World renders deferred events at delivery and restores drained messages after QQ tools', async () => {
+  let host: Row = {},
+    state = 'before';
+  const w = new Worlds(
+    'deferred',
+    () => {},
+    () => {},
+  );
+  await w.addBuiltin(
+    {
+      id: 'demo',
+      create: () => ({
+        id: 'demo',
+        start(value) {
+          host = value;
+        },
+        stop() {},
+        tools: () => [],
+      }),
+    },
+    dir,
+    {},
+    join(dir, 'demo'),
+  );
+  try {
+    host.pushDeferred({ type: 'view', render: async () => state }, { trigger: 'piggyback' });
+    await host.pushEvent({ type: 'chat', text: 'another conversation' });
+    assert.equal(w.recent(10).length, 1);
+    const drained = await host.drainPendingEvents(() => true);
+    assert.deepEqual(
+      drained.map((e: Row) => e.text),
+      ['another conversation'],
+    );
+    state = 'after';
+    w.queueExternalEvents(drained);
+    assert.deepEqual(
+      (await w.nextBatch(20)).map((e) => e.text),
+      ['another conversation', 'after'],
+    );
+    assert.deepEqual(
+      w.recent(10).map((e) => e.cursor),
+      [1, 2],
+    );
+    assert.equal(w.queued(), 0);
+  } finally {
+    await w.close();
+  }
 });
 test.after(() => rmSync(dir, { recursive: true, force: true }));

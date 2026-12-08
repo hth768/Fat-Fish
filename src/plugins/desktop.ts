@@ -1,12 +1,32 @@
 import { planBoard, suns } from './pvz.ts';
 import { isPluginOwner } from './owner.ts';
 import { createRequire } from 'node:module';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { basename, isAbsolute, join } from 'node:path';
+import { statSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { complete } from '../providers.ts';
 import { settings, type Fields } from '../storage.ts';
 import { type Factory, notice } from './contract.ts';
 const require = createRequire(import.meta.url);
+const consoles =
+  /^(?:cmd|powershell(?:_ise)?|pwsh|conhost|openconsole|wt|windowsterminal|wscript|cscript|mshta|rundll32|regsvr32|bash|sh|wsl|pythonw?|node)\.exe$/i;
 
+export function appPath(request: string, configured: unknown, windir: string) {
+  const name = request.trim().toLowerCase();
+  const system = ['notepad', 'calc', 'mspaint'];
+  if (system.includes(name)) return join(windir, 'System32', name + '.exe');
+  const apps = Array.isArray(configured) ? configured : [];
+  const app = apps.find(
+    (entry) => typeof entry?.name === 'string' && entry.name.trim().toLowerCase() === name,
+  );
+  if (!app || typeof app.path !== 'string' || !isAbsolute(app.path) || !/\.exe$/i.test(app.path))
+    throw Error('应用未列入桌面插件的允许列表');
+  if (consoles.test(basename(app.path))) throw Error('应用列表只接受图形应用程序');
+  if (!statSync(app.path, { throwIfNoEntry: false })?.isFile()) throw Error('图形应用文件不存在');
+  return app.path;
+}
 function windows() {
   if (process.platform !== 'win32') throw new Error('此插件需要 Windows 桌面');
   const ffi = require('koffi'),
@@ -15,7 +35,32 @@ function windows() {
     PNG = require('pngjs').PNG;
   const fn = (lib: any, name: string, type: string, args: string[]) =>
     lib.func('__stdcall', name, type, args);
+  const kernel = ffi.load('kernel32.dll');
+  const windowPid = fn(user, 'GetWindowThreadProcessId', 'uint32', ['void*', 'void*']);
+  const openProcess = fn(kernel, 'OpenProcess', 'void*', ['uint32', 'int', 'uint32']);
+  const processPath = fn(kernel, 'QueryFullProcessImageNameW', 'int', ['void*', 'uint32', 'void*', 'void*']);
+  const closeHandle = fn(kernel, 'CloseHandle', 'int', ['void*']);
+  function executable(hwnd: unknown) {
+    const pid = Buffer.alloc(4);
+    windowPid(hwnd, pid);
+    const handle = openProcess(0x1000, 0, pid.readUInt32LE());
+    if (!handle) throw Error('无法识别前台应用');
+    const buf = Buffer.alloc(2048),
+      len = Buffer.alloc(4);
+    len.writeUInt32LE(1024);
+    try {
+      if (!processPath(handle, 0, buf, len)) throw Error('无法读取前台应用名称');
+      return basename(buf.toString('utf16le', 0, len.readUInt32LE() * 2));
+    } finally {
+      closeHandle(handle);
+    }
+  }
   const foreground = fn(user, 'GetForegroundWindow', 'void*', []);
+  const top = fn(user, 'GetTopWindow', 'void*', ['void*']),
+    nextWindow = fn(user, 'GetWindow', 'void*', ['void*', 'uint32']);
+  const visible = fn(user, 'IsWindowVisible', 'int', ['void*']),
+    focus = fn(user, 'SetForegroundWindow', 'int', ['void*']),
+    show = fn(user, 'ShowWindow', 'int', ['void*', 'int']);
   const title = fn(user, 'GetWindowTextW', 'int', ['void*', 'void*', 'int']);
   const client = fn(user, 'GetClientRect', 'int', ['void*', 'void*']),
     offset = fn(user, 'ClientToScreen', 'int', ['void*', 'void*']);
@@ -53,6 +98,21 @@ function windows() {
   const getCursor = fn(user, 'GetCursorPos', 'int', ['void*']),
     key = fn(user, 'keybd_event', 'void', ['uint8', 'uint8', 'uint32', 'uintptr_t']);
   const sendInput = fn(user, 'SendInput', 'uint32', ['uint32', 'void*', 'int']);
+  function windowList() {
+    const windows: { handle: unknown; label: string }[] = [],
+      seen = new Set<string>();
+    for (let handle = top(null); handle && seen.size < 512; handle = nextWindow(handle, 2)) {
+      const id = String(ffi.address(handle));
+      if (seen.has(id)) break;
+      seen.add(id);
+      if (!visible(handle)) continue;
+      const name = Buffer.alloc(1024);
+      if (!title(handle, name, 512)) continue;
+      const label = name.toString('utf16le').split('\0')[0];
+      if (label) windows.push({ handle, label });
+    }
+    return windows;
+  }
   function windowInfo() {
     const hwnd = foreground();
     if (!hwnd) throw Error('没有活动窗口');
@@ -77,6 +137,7 @@ function windows() {
   }
   function capture(pvz: boolean, encode = true) {
     const win = windowInfo();
+    if (!pvz && consoles.test(executable(win.hwnd))) throw Error('请将图形应用置于前台');
     if (
       pvz &&
       !win.label
@@ -138,6 +199,24 @@ function windows() {
   }
   function act(a: Fields, shot: ReturnType<typeof capture>, signal: AbortSignal, pvz: boolean) {
     guard(shot, signal);
+    if (a.action === 'list_windows' && !pvz)
+      return windowList()
+        .map((w) => w.label)
+        .slice(0, 40)
+        .join('、');
+    if (a.action === 'focus_window' && !pvz) {
+      const term = String(a.title || '')
+        .trim()
+        .toLowerCase();
+      const matches = term ? windowList().filter((w) => w.label.toLowerCase().includes(term)) : [];
+      const match =
+        matches.find((w) => w.label.toLowerCase() === term) ||
+        (matches.length === 1 ? matches[0] : undefined);
+      if (!match) throw Error('匹配不到唯一窗口，请指定完整标题');
+      show(match.handle, 9);
+      if (!focus(match.handle)) throw Error('Windows 未允许切换前台窗口');
+      return match.label;
+    }
     if (a.action === 'click' || (a.action === 'right_click' && !pvz)) {
       const x = Number(a.x),
         y = Number(a.y);
@@ -183,7 +262,7 @@ function windows() {
       mouse(0x800, 0, 0, (Math.sign(Number(a.direction)) * 120) >>> 0, 0);
     else if (a.action !== 'wait') throw Error('未知桌面动作');
   }
-  return { capture, act };
+  return { capture, act, guard };
 }
 
 export function desktop(pvz: boolean): Factory {
@@ -207,6 +286,7 @@ export function desktop(pvz: boolean): Factory {
         signal = controller.signal,
         deadline = Date.now() + 1000 * (pvz ? s.PVZ_MAX_GAME_SECONDS || 1800 : 300);
       const max = pvz ? Infinity : Math.max(1, s.PC_AGENT_MAX_STEPS || 12);
+      let lastResult = '';
       let screen = '',
         failures = 0,
         collecting = false;
@@ -237,7 +317,17 @@ export function desktop(pvz: boolean): Factory {
           const shot = driver.capture(pvz);
           const prompt = pvz
             ? '读取植物大战僵尸游戏局面，返回 JSON 对象，字段 screen 是 battle/seed_select/menu/level_select/paused/win/lose/loading/other；sun 是阳光数；cards 从左到右为 {name,ready,cost} 数组；plants 是 {name,row 1-5,col 1-9} 数组；zombies 是 {name,row 1-5,x 像素坐标} 数组；buttons 是 {name,x,y} 数组。'
-            : '根据任务和当前窗口决定下一步，先核实上一操作已生效。动作支持 click、right_click、scroll(direction)、type(text)、key(enter/esc/tab/space/backspace/方向键)、wait、done。';
+            : '根据任务和当前窗口决定下一步。支持 click、right_click、scroll(direction)、type(text)、key(enter/esc/tab/space/backspace/方向键)、list_windows、focus_window(title)、open_app(target)、wait、done。可启动的应用：' +
+              [
+                'notepad',
+                'calc',
+                'mspaint',
+                ...(Array.isArray(ctx.config.allowed_apps)
+                  ? ctx.config.allowed_apps.map((a: Fields) => a?.name).filter(Boolean)
+                  : []),
+              ].join('、') +
+              '。上一步回执：' +
+              lastResult;
           const output = await complete(
             [
               {
@@ -297,7 +387,23 @@ export function desktop(pvz: boolean): Factory {
             summary = String(action.summary || '任务结束');
             break;
           }
-          driver.act(action, shot, signal, pvz);
+          if (action.action === 'open_app') {
+            driver.guard(shot, signal);
+            const target = appPath(
+              String(action.target || ''),
+              ctx.config.allowed_apps,
+              process.env.SystemRoot || 'C:\\Windows',
+            );
+            const proc = spawn(target, [], {
+              shell: false,
+              stdio: 'ignore',
+              windowsHide: false,
+              detached: true,
+            });
+            await once(proc, 'spawn');
+            proc.unref();
+            lastResult = '已启动 ' + String(action.target);
+          } else lastResult = driver.act(action, shot, signal, pvz) || '';
           await sleep(
             Math.max(250, 1000 * Number(pvz ? s.PVZ_DECIDE_INTERVAL || 5 : s.PC_ACTION_DELAY || 0.5)),
             undefined,
