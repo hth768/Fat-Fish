@@ -4,7 +4,48 @@
   "title": "本地 VoxCPM2 TTS",
   "kind": "feature",
   "version": "1.0.0",
-  "description": "本地 TTS sidecar 管理器：自动用 venv_vox 拉起 vox_tts_server 推理服务（免费无限制），失败/超时自动回退 GLM 云端 TTS。音色见 VOXCPM_VOICE_DESC。",
+  "description": "VoxCPM2 HTTP 语音、Sherpa ONNX 本地 VITS 语音与 GLM 云端语音。",
   "switch": "ENABLE_TTS_SERVER",
-  "plugin": "vox_tts"
+  "plugin": "vox_tts",
+  "config_schema": [
+    {
+      "key": "engine",
+      "label": "语音引擎",
+      "type": "str",
+      "default": "auto",
+      "desc": "auto / voxcpm / onnx / glm"
+    },
+    {
+      "key": "url",
+      "label": "VoxCPM 服务地址",
+      "type": "str",
+      "default": "",
+      "desc": "留空使用 VOXCPM_TTS_URL"
+    },
+    {
+      "key": "model",
+      "label": "VITS .onnx 模型",
+      "type": "str",
+      "default": ""
+    },
+    {
+      "key": "tokens",
+      "label": "tokens.txt 路径",
+      "type": "str",
+      "default": ""
+    },
+    {
+      "key": "lexicon",
+      "label": "词典路径",
+      "type": "str",
+      "default": ""
+    },
+    {
+      "key": "speaker_id",
+      "label": "说话人编号",
+      "type": "int",
+      "min": 0,
+      "default": 0
+    }
+  ]
 }

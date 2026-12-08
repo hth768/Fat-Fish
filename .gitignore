@@ -63,3 +63,11 @@ _syntax_check.py
 _test_out.txt
 libs/qq_bot_runtime/telemetry_server_test.json
 libs/qq_bot_runtime/memory_session_*.json
+
+node_modules/
+
+
+# Runtime state for both pre-migration and native installations
+/libs/data/
+/libs/qq_bot_runtime/*
+/plugins/qq_platform/models/

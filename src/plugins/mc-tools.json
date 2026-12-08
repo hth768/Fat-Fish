@@ -1,0 +1,429 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "end_turn",
+      "description": "结束本轮行动，等待下一次观察。",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "set_goal",
+      "description": "声明当前目标与下一步",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "current": {
+            "type": "string"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "required": ["current"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "goto",
+      "description": "自动寻路走到指定世界坐标（X/Z）。长距离移动用它。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "number"
+          },
+          "z": {
+            "type": "number"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": ["x", "z"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "explore_direction",
+      "description": "朝某个世界方向探索约 24 格",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "direction": {
+            "type": "string",
+            "enum": ["north", "south", "east", "west"]
+          }
+        },
+        "required": ["direction"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "dig_target",
+      "description": "挖最近的指定方块（方块英文名，如 oak_log/spruce_log/iron_ore/stone）。先 scan 看附近有什么。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "方块英文名"
+          }
+        },
+        "required": ["target"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "dig_stairs",
+      "description": "阶梯式下挖（单步原语，一般直接用 routine find_ores 更省心）：朝 direction 斜着往下挖台阶下降，每步先破面前墙再下踏一格；自动避开脚下/岩浆/深空腔，每3步补火把，结束报告挖开什么和露出的矿坐标。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "direction": {
+            "type": "string",
+            "enum": ["north", "south", "east", "west"]
+          },
+          "steps": {
+            "type": "integer",
+            "description": "下挖台阶数 1~8，默认4"
+          }
+        },
+        "required": ["direction"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "attack",
+      "description": "攻击最近的敌对生物(target=hostile)，或猎杀指定动物(target=动物名如 cow)。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "hostile 或动物英文名"
+          }
+        },
+        "required": ["target"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "eat",
+      "description": "自动从背包找食物吃。血量或饥饿低时优先调用。",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "scan",
+      "description": "扫描 28 格内资源：木头 / 露头矿（有面暴露，dig_target 直接挖）/ 埋着的矿（被方块挡着，用 dig_stairs 阶梯下挖露头）/ 动物。行动前不确定就扫。",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "look",
+      "description": "转向指定视角（yaw: 0=南 90=西 180=北 -90=东；pitch 正=低头 负=抬头）",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "yaw": {
+            "type": "number"
+          },
+          "pitch": {
+            "type": "number"
+          }
+        },
+        "required": ["yaw"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "say",
+      "description": "在游戏里说话（真人玩家在等你回复时，用这个跟他对话）",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": ["text"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "save_skill",
+      "description": "把刚验证有效的做法存成技能（steps 写本桥工具名和参数，如 dig_target/attack/eat/goto/scan），会同时自动沉淀一条通用技巧给模组世界版参考",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "技能名，如 挖橡木备料（可含英文名帮助检索）"
+          },
+          "description": {
+            "type": "string",
+            "description": "什么场景下用"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "如 [{\"tool\":\"dig_target\",\"target\":\"oak_log\"},{\"tool\":\"end_turn\"}]"
+          },
+          "keywords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "强烈建议给 2~6 个：场景里的方块/生物/行为的词和英文名（如 oak_log/cow/木头），否则以后场景来了检索不到"
+          }
+        },
+        "required": ["name", "description", "steps"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "run_skill",
+      "description": "重放技能库里保存的动作序列（只对 bot 环境技能有效；模组版技能会提示你参考其做法）",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "技能名"
+          }
+        },
+        "required": ["name"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "craft",
+      "description": "真实合成物品（自动找附近工作台，需工作台配方会提示）。做之前先用 check_recipes 看缺什么",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "type": "string",
+            "description": "物品英文名如 wooden_pickaxe/oak_planks/chest/furnace/crafting_table"
+          },
+          "count": {
+            "type": "integer",
+            "description": "要做的份数，默认 1"
+          }
+        },
+        "required": ["item"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "place",
+      "description": "把背包里的方块放到指定格（x,z 整数坐标；y 缺省自动取自己脚底那层，斜坡/岩石地形放不上时可显式给 y=自己y或+1）。放工作台/箱子/熔炉前用它",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "block": {
+            "type": "string",
+            "description": "方块英文名如 crafting_table/chest/furnace/torch"
+          },
+          "x": {
+            "type": "number"
+          },
+          "z": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number",
+            "description": "可选，目标格 y"
+          },
+          "face": {
+            "type": "string",
+            "description": "放哪面，默认 up（放地面）"
+          }
+        },
+        "required": ["block", "x", "z"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "chest",
+      "description": "操作附近的箱子/桶：op=store 存入物品 / take 取出 / list 查看。存物资防止背包满",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "enum": ["store", "take", "list"]
+          },
+          "item": {
+            "type": "string",
+            "description": "物品英文名（store/take 用）"
+          },
+          "count": {
+            "type": "integer",
+            "description": "数量，默认 1"
+          }
+        },
+        "required": ["op"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "furnace",
+      "description": "熔炉：op=smelt 投料烧炼（item 原料如 iron_ore/cobblestone，fuel 燃料默认 oak_log）/ peek 看进度 / take 取成品",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "enum": ["smelt", "peek", "take"]
+          },
+          "item": {
+            "type": "string",
+            "description": "原料英文名"
+          },
+          "fuel": {
+            "type": "string",
+            "description": "燃料英文名，默认 oak_log"
+          }
+        },
+        "required": ["op"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "equip",
+      "description": "把手持换成背包里的工具/武器（挖矿必须手持镐才有掉落，战斗前换剑）",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "type": "string",
+            "description": "物品英文名如 stone_pickaxe/wooden_sword"
+          }
+        },
+        "required": ["item"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "up",
+      "description": "跳跃垫高爬升（背包需有 dirt/cobblestone），掉坑/被困死路脱困用。身体会跳到最高点才往脚下放并等服务端确认，失败自动重试一次；连续失败=头顶有遮挡，先挖开头顶再试",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "description": "垫高格数 1~20，默认5"
+          }
+        },
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "check_recipes",
+      "description": "查配方资料/当前材料能做什么（item 给具体物品名查怎么做，不给则列可做的）",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "type": "string",
+            "description": "可选，物品英文名"
+          }
+        },
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "remember_place",
+      "description": "把当前位置记成有名字的地标（同伴说'把这里记住'时用）",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "地标名如 家/矿洞入口"
+          }
+        },
+        "required": ["name"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "routine",
+      "description": "运行原版 Minecraft 生存流程：收集木石、装备盔甲、烧矿、入库、回家、陪同、探索、平整地面、阶梯探矿、早期生存推进。list 返回可用名称。失败时根据回执调整工具、材料或位置再试。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "模式名：gear_up/smelt_ores/gather/store_all/go_home/escort_owner/explore_new_area/list"
+          },
+          "params": {
+            "type": "object",
+            "description": "模式参数，如 gather 的 {material:'wood', n:16}、go_home 的 {name:'家'}"
+          }
+        },
+        "required": ["name"]
+      }
+    }
+  }
+]

@@ -6,5 +6,14 @@
   "version": "1.0.0",
   "description": "PcAgent：截屏→视觉理解→键鼠执行的 Windows GUI 智能体。启用后发 /电脑做 <任务> 下发任务（主人专属）。",
   "switch": "ENABLE_PC_CONTROL",
-  "plugin": "pc"
+  "plugin": "pc",
+  "config_schema": [
+    {
+      "key": "allowed_apps",
+      "type": "json",
+      "label": "可启动的图形应用",
+      "default": [],
+      "desc": "填写 [{\"name\":\"显示名\",\"path\":\"绝对 exe 路径\"}]。默认包含 notepad、calc 和 mspaint。"
+    }
+  ]
 }
